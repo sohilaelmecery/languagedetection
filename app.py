@@ -1,88 +1,110 @@
-import torch
 import streamlit as st
-from transformers import AutoTokenizer, AutoModelForSequenceClassification
+import torch
+from PIL import Image
+from transformers import AutoImageProcessor, AutoModelForImageClassification
 
 
+# =========================
+# 1. Model
+# =========================
 
-MODEL_NAME = "papluca/xlm-roberta-base-language-detection"
+MODEL_NAME = "google/vit-base-patch16-224"
+
+
+# =========================
+# 2. Load Model
+# =========================
 
 @st.cache_resource
 def load_model():
-    tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
-    model = AutoModelForSequenceClassification.from_pretrained(MODEL_NAME)
-    return tokenizer, model
 
-tokenizer, model = load_model()
+    processor = AutoImageProcessor.from_pretrained(MODEL_NAME)
 
+    model = AutoModelForImageClassification.from_pretrained(
+        MODEL_NAME
+    )
 
-labels = model.config.id2label
-
-language_names = {
-    "ja": "Japanese",
-    "nl": "Dutch",
-    "ar": "Arabic",
-    "pl": "Polish",
-    "de": "German",
-    "it": "Italian",
-    "pt": "Portuguese",
-    "tr": "Turkish",
-    "es": "Spanish",
-    "hi": "Hindi",
-    "el": "Greek",
-    "ur": "Urdu",
-    "bg": "Bulgarian",
-    "en": "English",
-    "fr": "French",
-    "zh": "Chinese",
-    "ru": "Russian",
-    "th": "Thai",
-    "sw": "Swahili",
-    "vi": "Vietnamese"
-}
+    return processor, model
 
 
+processor, model = load_model()
 
-def predict_language(text):
 
-    if len(text.strip()) == 0:
-        return "Please enter some text.", 0.0
+# =========================
+# 3. Prediction Function
+# =========================
 
-    inputs = tokenizer(
-        text,
-        return_tensors="pt",
-        truncation=True,
-        padding=True
+def predict_image(image):
+
+    inputs = processor(
+        images=image,
+        return_tensors="pt"
     )
 
     with torch.no_grad():
         outputs = model(**inputs)
 
-    probs = torch.softmax(outputs.logits, dim=1)[0]
+    probabilities = torch.softmax(outputs.logits, dim=1)[0]
 
-    predicted_id = torch.argmax(probs).item()
+    top_probs, top_indices = torch.topk(
+        probabilities,
+        5
+    )
 
-    language_code = labels[predicted_id]
-    predicted_language = language_names[language_code]
+    predictions = []
 
-    confidence = float(probs[predicted_id]) * 100
+    for prob, index in zip(top_probs, top_indices):
 
-    return predicted_language, confidence
+        label = model.config.id2label[index.item()]
+        confidence = float(prob) * 100
+
+        predictions.append(
+            (label, confidence)
+        )
+
+    return predictions
 
 
+# =========================
+# 4. Streamlit UI
+# =========================
 
-st.title("🌍 Language Detection")
+st.title("🖼️ Image Classification")
+
 st.write(
-    "Enter a text and the pretrained model will detect its language."
+    "Upload an image and the pretrained ViT model "
+    "will predict what is in the image."
 )
 
-text = st.text_area(
-    "Enter your text:",
-    placeholder="Type your text here..."
+
+uploaded_file = st.file_uploader(
+    "Upload an image",
+    type=["jpg", "jpeg", "png"]
 )
 
-if st.button("Detect Language"):
 
-    language, confidence = predict_language(text)
+# =========================
+# 5. Prediction
+# =========================
 
-    st.success(f"Detected Language: {language}")
-    st.info(f"Confidence: {confidence:.2f}%")
+if uploaded_file is not None:
+
+    image = Image.open(uploaded_file).convert("RGB")
+
+    st.image(
+        image,
+        caption="Uploaded Image",
+        use_container_width=True
+    )
+
+    if st.button("Classify Image"):
+
+        predictions = predict_image(image)
+
+        st.subheader("Top 5 Predictions")
+
+        for label, confidence in predictions:
+
+            st.write(
+                f"**{label}** — {confidence:.2f}%"
+            )
